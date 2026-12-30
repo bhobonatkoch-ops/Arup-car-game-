@@ -1,0 +1,6 @@
+{
+  "name": "Extreme Horizon Racing",
+  "description": "An offline-first 3D open-world supercar racing game with six unique supercars, three sprawling environments, 360-degree chase camera, realistic 6-gear physics up to 506 km/h, vehicle damage, customizable touch controls, and scalable graphics presets engineered for low-end mobile devices.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
