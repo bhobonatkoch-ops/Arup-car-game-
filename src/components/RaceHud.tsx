@@ -1,7 +1,7 @@
-import { Camera, Pause, Volume2, VolumeX } from 'lucide-react';
+import { Camera, Map as MapIcon, Pause, Power, Volume2, VolumeX } from 'lucide-react';
 import { useMemo } from 'react';
 import { MAX_SPEED_KMH } from '../game/cars';
-import { buildTrackData, getMinimapPoints, worldToMinimap } from '../game/maps';
+import { buildTrackData } from '../game/maps';
 import type {
   ControlButtonLayout,
   GameSettings,
@@ -22,6 +22,8 @@ interface RaceHudProps {
   onCycleCamera: () => void;
   onToggleMute: () => void;
   onPause: () => void;
+  onOpenMap: () => void;
+  onToggleIgnition: () => void;
 }
 
 function formatClock(sec: number): string {
@@ -42,19 +44,30 @@ export function RaceHud({
   onCycleCamera,
   onToggleMute,
   onPause,
+  onOpenMap,
+  onToggleIgnition,
 }: RaceHudProps) {
   const track = useMemo(() => buildTrackData(mapId), [mapId]);
-  const minimapPath = useMemo(() => {
-    const pts = getMinimapPoints(track, 68);
-    return pts
-      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${(p.x * 100).toFixed(1)} ${(p.y * 100).toFixed(1)}`)
-      .join(' ');
-  }, [track]);
-
-  const playerDot = useMemo(
-    () => worldToMinimap(track, hud.carX, hud.carZ),
-    [track, hud.carX, hud.carZ]
-  );
+  const minimapLocalPath = useMemo(() => {
+    // Rotating player-centered local road projection (radius ~260m around car!)
+    const scale = 0.21; // px per meter on 100x100 SVG
+    const cosH = Math.cos(hud.carHeading);
+    const sinH = Math.sin(hud.carHeading);
+    let d = '';
+    for (let i = 0; i < track.samples.length; i += 2) {
+      const s = track.samples[i];
+      const dx = s.x - hud.carX;
+      const dz = s.z - hud.carZ;
+      if (dx * dx + dz * dz > 340 * 340) continue;
+      // Rotate into player's local frame (car forward points UP -Y)
+      const localRight = dx * cosH - dz * sinH;
+      const localFwd = dx * sinH + dz * cosH;
+      const sx = 50 + localRight * scale;
+      const sy = 50 - localFwd * scale;
+      d += `${d ? 'L' : 'M'} ${sx.toFixed(1)} ${sy.toFixed(1)} `;
+    }
+    return d;
+  }, [track, hud.carX, hud.carZ, hud.carHeading]);
 
   const gearLabel = hud.gear === -1 ? 'R' : hud.gear === 0 ? 'N' : String(hud.gear);
   const rpmRatio = Math.min(1, Math.max(0, hud.rpm / Math.max(1000, hud.redlineRpm)));
@@ -154,6 +167,17 @@ export function RaceHud({
               Wrong Way
             </div>
           )}
+          {hud.isOffRoad && (
+            <div className="rounded-md border border-emerald-400/35 bg-[#0b0e14]/84 px-3 py-1 text-[11px] font-semibold tracking-wider text-emerald-300 uppercase">
+              {hud.surface === 'water'
+                ? 'Off-Road · Water'
+                : hud.surface === 'sand' || hud.surface === 'desert-sand'
+                  ? 'Off-Road · Sand'
+                  : hud.surface === 'concrete'
+                    ? 'Off-Road · Sidewalk'
+                    : 'Off-Road · Grass'}
+            </div>
+          )}
           {(hud.driftScore > 0 || hud.activeDriftPoints > 0) && (
             <div className="rounded-lg border border-amber-400/40 bg-[#0b0e14]/84 px-3.5 py-1.5 text-center">
               <div className="font-mono-num text-sm font-bold text-amber-400 leading-none">
@@ -170,38 +194,67 @@ export function RaceHud({
           )}
         </div>
 
-        {/* Top-right: Minimap + Utility icon buttons */}
+        {/* Top-right: Rotating Minimap + MAP button + Utility icon buttons */}
         <div className="flex items-start gap-2.5">
           {settings.gameplay.showMinimap && (
-            <div className="hidden sm:block rounded-lg border border-white/12 bg-[#0b0e14]/84 p-1.5">
-              <svg viewBox="0 0 100 100" className="h-20 w-20">
-                <path
-                  d={minimapPath}
-                  fill="none"
-                  stroke="rgba(255,255,255,0.22)"
-                  strokeWidth="6"
-                  strokeLinecap="round"
-                />
-                <path
-                  d={minimapPath}
-                  fill="none"
-                  stroke="#f59e0b"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                />
-                <circle
-                  cx={playerDot.x * 100}
-                  cy={playerDot.y * 100}
-                  r="4.2"
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="open-map-btn"
+              aria-label="Open full-screen 2D map"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenMap();
+              }}
+              className="pointer-events-auto relative hidden sm:block overflow-hidden rounded-lg border border-white/15 bg-[#0b0e14]/86 p-1 hover:border-amber-400"
+            >
+              <svg viewBox="0 0 100 100" className="h-20 w-20 rounded-md bg-[#111923]">
+                <circle cx="50" cy="50" r="46" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
+                {minimapLocalPath && (
+                  <>
+                    <path
+                      d={minimapLocalPath}
+                      fill="none"
+                      stroke="rgba(255,255,255,0.22)"
+                      strokeWidth="6"
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d={minimapLocalPath}
+                      fill="none"
+                      stroke="#f59e0b"
+                      strokeWidth="2.6"
+                      strokeLinecap="round"
+                    />
+                  </>
+                )}
+                {/* Player directional heading arrow fixed UP */}
+                <polygon
+                  points="50,42 56,56 50,52.5 44,56"
                   fill="#ffffff"
                   stroke="#0b0e14"
                   strokeWidth="1.5"
                 />
               </svg>
-            </div>
+              <span className="absolute bottom-1 left-1/2 -translate-x-1/2 rounded bg-[#0b0e14]/90 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-amber-400 uppercase">
+                MAP
+              </span>
+            </button>
           )}
 
           <div className="pointer-events-auto flex flex-col gap-1.5">
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Open full map"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenMap();
+              }}
+              className="flex sm:hidden h-10 w-10 items-center justify-center rounded-lg border border-white/15 bg-[#0b0e14]/86 text-amber-400 hover:border-amber-400"
+            >
+              <MapIcon className="h-4 w-4" />
+            </button>
             <button
               type="button"
               tabIndex={-1}
@@ -335,11 +388,31 @@ export function RaceHud({
             </div>
           </div>
         </div>
+
+        {/* Engine Ignition Start/Stop button */}
+        <button
+          type="button"
+          tabIndex={-1}
+          data-testid="ignition-btn"
+          aria-label={hud.engineOn ? 'Stop engine' : 'Start engine'}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onToggleIgnition();
+          }}
+          className={`pointer-events-auto flex w-fit items-center gap-2 rounded-lg border px-3 py-1.5 font-display text-[11px] font-bold tracking-wider uppercase transition-colors ${
+            hud.engineOn
+              ? 'border-emerald-400/60 bg-[#0b0e14]/88 text-emerald-300 hover:border-emerald-300'
+              : 'border-red-400/75 bg-red-950/88 text-red-200 animate-pulse hover:border-red-300'
+          }`}
+        >
+          <Power className="h-3.5 w-3.5" />
+          {hud.engineOn ? 'Engine On' : 'Start Engine'}
+        </button>
       </div>
 
-      {/* Countdown center display */}
+      {/* Countdown upper-center display */}
       {phase === 'countdown' && hud.countdown > 0 && (
-        <div className="pointer-events-none fixed inset-0 flex items-center justify-center">
+        <div className="pointer-events-none fixed inset-0 flex items-start justify-center pt-[21vh]">
           <div className="font-display hud-text-stroke text-8xl font-bold text-amber-400">
             {hud.countdown}
           </div>
@@ -402,13 +475,13 @@ export function RaceHud({
       {renderControlButton(
         'handbrake',
         'DRF',
-        'border-orange-400/70 bg-orange-500/24 text-orange-100',
+        'border-orange-400/75 bg-orange-950/65 text-orange-100',
         bindHold('handbrake')
       )}
       {renderControlButton(
         'nitro',
         'NOS',
-        'border-sky-400/75 bg-sky-500/26 text-sky-100',
+        'border-sky-400/80 bg-sky-950/68 text-sky-100',
         bindHold('nitro')
       )}
     </div>

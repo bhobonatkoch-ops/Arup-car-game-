@@ -3,6 +3,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RacingAudioEngine } from './audio';
 import { applyCarDamageVisuals, buildSupercarModel, type BuiltCarRig } from './carBuilder';
 import { CAR_MAP } from './cars';
+import { loadGlbCarModel } from './glbCarLoader';
 import { buildTrackData, queryTrackAt, sampleTerrainHeight, type TrackData } from './maps';
 import { LocalMultiplayerClient } from './multiplayer';
 import { createInitialVehicleState, stepVehiclePhysics } from './physics';
@@ -34,6 +35,7 @@ interface Particle {
   r: number;
   g: number;
   b: number;
+  gravity: number;
 }
 
 export interface RacingEngineCallbacks {
@@ -78,6 +80,7 @@ export class RacingEngine {
   private hemiLight: THREE.HemisphereLight;
   private rimLight: THREE.DirectionalLight;
   private envMapTex: THREE.Texture | null = null;
+  private trackEnvMapTex: THREE.Texture | null = null;
 
   private showroomGroup: THREE.Group | null = null;
   private trackScene: BuiltTrackScene | null = null;
@@ -85,6 +88,9 @@ export class RacingEngine {
   private carRig: BuiltCarRig | null = null;
   private carId: CarId = 'lamborghini';
   private mapId: MapId = 'zigzag-drag';
+  private carSwapToken = 0;
+  private groundPitchSmoothed = 0;
+  private groundRollSmoothed = 0;
   private peerRigs = new Map<string, { carId: CarId; rig: BuiltCarRig }>();
 
   private settings: GameSettings;
@@ -194,11 +200,11 @@ export class RacingEngine {
 
     this.sunLight = new THREE.DirectionalLight(0xfff1d6, 2.2);
     this.sunLight.position.set(36, 54, 28);
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.03;
+    this.sunLight.shadow.bias = -0.0003;
+    this.sunLight.shadow.normalBias = 0.04;
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 160;
-    const d = 48;
+    this.sunLight.shadow.camera.far = 190;
+    const d = 64;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -227,6 +233,7 @@ export class RacingEngine {
         r: 1,
         g: 1,
         b: 1,
+        gravity: 4.2,
       });
       this.particlePositions[i * 3 + 1] = -999;
     }
@@ -281,7 +288,12 @@ export class RacingEngine {
       ? 1
       : Math.max(0.55, Math.min(2.0, baseDpr * preset.pixelRatioScale));
     this.renderer.setPixelRatio(targetDpr);
-    this.renderer.toneMappingExposure = preset.exposure;
+    const hdr = settings.hdrReflections;
+    const exposureBoost = hdr?.hdrEnabled && !isSoftwareGl ? 1.08 : 1.0;
+    this.renderer.toneMapping = hdr?.hdrEnabled
+      ? THREE.ACESFilmicToneMapping
+      : THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = preset.exposure * exposureBoost;
     this.renderer.shadowMap.enabled = preset.shadows && !isSoftwareGl;
     this.sunLight.castShadow = preset.shadows && !isSoftwareGl;
     if (this.sunLight.shadow.mapSize.width !== preset.shadowMapSize) {
@@ -289,8 +301,13 @@ export class RacingEngine {
       this.sunLight.shadow.map?.dispose();
       this.sunLight.shadow.map = null;
     }
+    this.renderer.shadowMap.needsUpdate = true;
 
-    this.camera.far = Math.max(450, preset.drawDistance * 1.45);
+    const activeEnv =
+      this.mode === 'race' && this.trackEnvMapTex ? this.trackEnvMapTex : this.envMapTex;
+    this.scene.environment = hdr?.envReflections === false ? null : activeEnv;
+
+    this.camera.far = Math.max(2400, preset.drawDistance * 2.4);
     this.camera.updateProjectionMatrix();
 
     if (this.trackData) {
@@ -299,7 +316,12 @@ export class RacingEngine {
     }
 
     if (this.carRig) {
-      this.carRig.paintMaterial.envMapIntensity = preset.reflectionIntensity;
+      const reflScale = hdr?.carBodyReflections === false ? 0.35 : 1.15;
+      const glassScale = hdr?.glassReflections === false ? 0.35 : 1.65;
+      this.carRig.paintMaterial.envMapIntensity = preset.reflectionIntensity * reflScale;
+      this.carRig.paintMaterial.clearcoat = hdr?.carBodyReflections === false ? 0.2 : 1.0;
+      this.carRig.glassMaterial.envMapIntensity = preset.reflectionIntensity * glassScale;
+      this.carRig.glassMaterial.clearcoat = hdr?.glassReflections === false ? 0.1 : 1.0;
     }
 
     this.audio.updateSettings(settings.audio);
@@ -310,27 +332,17 @@ export class RacingEngine {
     this.carId = carId;
     this.clearTrack();
     this.clearPeers();
-    this.audio.updateTelemetry({
-      active: false,
-      rpm: 0,
-      redlineRpm: 9000,
-      idleRpm: 1000,
-      speedKmh: 0,
-      throttle: 0,
-      isDrifting: false,
-      handbrake: false,
-      surface: 'asphalt',
-      hasRain: false,
-      nitroActive: false,
-    });
+    this.audio.enterLobby();
+    this.scene.environment =
+      this.settings.hdrReflections?.envReflections === false ? null : this.envMapTex;
 
     this.scene.background = new THREE.Color(0x0c1016);
     this.scene.fog = new THREE.FogExp2(0x0c1016, 0.022);
     this.hemiLight.color.setHex(0x9bc4ec);
     this.hemiLight.groundColor.setHex(0x282c34);
-    this.hemiLight.intensity = 1.0;
+    this.hemiLight.intensity = 0.58;
     this.sunLight.color.setHex(0xfff1dc);
-    this.sunLight.intensity = 2.45;
+    this.sunLight.intensity = 1.45;
     this.sunLight.position.set(10, 14, 10);
     this.sunLight.target.position.set(0, 0.6, 0);
 
@@ -428,28 +440,87 @@ export class RacingEngine {
         this.carRig.root.position.set(0, 0.16, 0);
         this.carRig.root.rotation.set(0, 0, 0);
       }
-      this.audio.playIgnition(CAR_MAP[carId]);
     }
   }
 
   private swapCarModel(carId: CarId): void {
-    if (this.carRig) {
-      this.scene.remove(this.carRig.root);
-      this.carRig.dispose();
-      this.carRig = null;
-    }
+    const token = ++this.carSwapToken;
     const spec = CAR_MAP[carId];
-    const rig = buildSupercarModel(spec, {
-      isSoftwareGl,
-      includeHeadlightSpot: this.mode === 'race',
-    });
-    rig.paintMaterial.envMapIntensity =
-      GRAPHICS_PRESET_MAP[this.settings.graphicsPreset].reflectionIntensity;
-    this.scene.add(rig.root);
-    this.carRig = rig;
+    const modeAtCall = this.mode;
+
+    const installRig = (rig: BuiltCarRig) => {
+      if (this.disposed || token !== this.carSwapToken) {
+        rig.dispose();
+        return;
+      }
+      if (this.carRig) {
+        this.scene.remove(this.carRig.root);
+        this.carRig.dispose();
+        this.carRig = null;
+      }
+      const reflBoost = this.settings.hdrReflections?.carBodyReflections === false ? 0.35 : 1.15;
+      rig.paintMaterial.envMapIntensity =
+        GRAPHICS_PRESET_MAP[this.settings.graphicsPreset].reflectionIntensity * reflBoost;
+      if (this.mode === 'showroom') {
+        rig.root.position.set(0, 0.16, 0);
+        rig.root.rotation.set(0, 0, 0);
+      } else if (this.vehicle) {
+        rig.root.position.set(this.vehicle.x, this.vehicle.y, this.vehicle.z);
+        rig.root.rotation.order = 'YXZ';
+        rig.root.rotation.set(this.groundPitchSmoothed, this.vehicle.heading, this.groundRollSmoothed);
+        applyCarDamageVisuals(rig, this.vehicle.damage);
+      }
+      this.scene.add(rig.root);
+      this.carRig = rig;
+      this.renderer.shadowMap.needsUpdate = true;
+    };
+
+    // Show lightweight procedural rig immediately ONLY if no rig yet or switching away from GLB while loading
+    if (!this.carRig || !spec.glbUrl) {
+      installRig(
+        buildSupercarModel(spec, {
+          isSoftwareGl,
+          includeHeadlightSpot: modeAtCall === 'race',
+          reflections: this.settings.hdrReflections,
+        })
+      );
+    }
+
+    // Load real uploaded GLB model if available for this car
+    if (spec.glbUrl) {
+      loadGlbCarModel(spec, {
+        isSoftwareGl,
+        includeHeadlightSpot: modeAtCall === 'race',
+        reflections: this.settings.hdrReflections,
+      })
+        .then((glbRig) => {
+          installRig(glbRig);
+        })
+        .catch((err) => {
+          console.warn('[GLB] Failed to load uploaded car model, falling back to procedural:', spec.id, err);
+          // Graceful fallback to procedural rig if GLB fails to fetch
+          if (!this.disposed && token === this.carSwapToken && !this.carRig) {
+            installRig(
+              buildSupercarModel(spec, {
+                isSoftwareGl,
+                includeHeadlightSpot: modeAtCall === 'race',
+                reflections: this.settings.hdrReflections,
+              })
+            );
+          }
+        });
+    }
   }
 
   private clearTrack(): void {
+    if (this.trackEnvMapTex) {
+      if (this.scene.environment === this.trackEnvMapTex) {
+        this.scene.environment =
+          this.settings.hdrReflections?.envReflections === false ? null : this.envMapTex;
+      }
+      this.trackEnvMapTex.dispose();
+      this.trackEnvMapTex = null;
+    }
     if (this.trackScene) {
       this.scene.remove(this.trackScene.group);
       this.trackScene.dispose();
@@ -487,8 +558,28 @@ export class RacingEngine {
         this.callbacks.onLoadProgress(78, 'Building environment & shaders...');
         const preset = GRAPHICS_PRESET_MAP[this.settings.graphicsPreset];
         const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-        this.trackScene = buildTrackScene(this.trackData, preset, maxAniso);
+        this.trackScene = buildTrackScene(
+          this.trackData,
+          preset,
+          maxAniso,
+          this.settings.hdrReflections
+        );
         this.scene.add(this.trackScene.group);
+
+        // Bake equirectangular HDRI sky panorama into PMREM environment reflections (High+)
+        if (this.trackScene.hdrSkyTexture && preset.enableHdriSky) {
+          try {
+            const pmrem = new THREE.PMREMGenerator(this.renderer);
+            pmrem.compileEquirectangularShader();
+            this.trackEnvMapTex = pmrem.fromEquirectangular(this.trackScene.hdrSkyTexture).texture;
+            pmrem.dispose();
+            if (this.settings.hdrReflections?.envReflections !== false) {
+              this.scene.environment = this.trackEnvMapTex;
+            }
+          } catch {
+            // Keep studio fallback envMapTex if equirectangular PMREM fails
+          }
+        }
 
         const spec = this.trackData.spec;
         this.scene.background = new THREE.Color(spec.fogColor);
@@ -500,17 +591,70 @@ export class RacingEngine {
         this.sunLight.intensity = spec.sunIntensity;
         this.hemiLight.color.set(spec.hemiSky);
         this.hemiLight.groundColor.set(spec.hemiGround);
-        this.hemiLight.intensity = spec.hasRain ? 1.15 : 0.9;
+        this.hemiLight.intensity = spec.hasRain ? 0.82 : 0.56;
 
-        this.swapCarModel(carId);
+        if (!CAR_MAP[carId].glbUrl) {
+          this.swapCarModel(carId);
+        }
         this.resetRaceState();
 
-        if (!isSoftwareGl) {
-          this.renderer.compile(this.scene, this.camera);
-        }
+        const finalizeStart = () => {
+          if (this.disposed) return;
+          if (!isSoftwareGl) {
+            this.renderer.compile(this.scene, this.camera);
+          }
+          this.callbacks.onLoadProgress(100, 'Ready to launch');
+          this.audio.enterGameplay(CAR_MAP[carId]);
+          this.audio.playIgnition(CAR_MAP[carId]);
+        };
 
-        this.callbacks.onLoadProgress(100, 'Ready to launch');
-        this.audio.playIgnition(CAR_MAP[carId]);
+        if (CAR_MAP[carId].glbUrl) {
+          this.callbacks.onLoadProgress(90, `Loading ${CAR_MAP[carId].brand} 3D model...`);
+          let finished = false;
+          const finishOnce = () => {
+            if (finished) return;
+            finished = true;
+            finalizeStart();
+          };
+          // Safety cap so slow networks still enter gameplay smoothly
+          const fallbackTimer = window.setTimeout(finishOnce, 8000);
+          loadGlbCarModel(CAR_MAP[carId], {
+            isSoftwareGl,
+            includeHeadlightSpot: true,
+            reflections: this.settings.hdrReflections,
+          })
+            .then((glbRig) => {
+              window.clearTimeout(fallbackTimer);
+              if (!this.disposed && this.mode === 'race' && this.carId === carId) {
+                ++this.carSwapToken;
+                if (this.carRig) {
+                  this.scene.remove(this.carRig.root);
+                  this.carRig.dispose();
+                }
+                const reflBoost = this.settings.hdrReflections?.carBodyReflections === false ? 0.35 : 1.15;
+                glbRig.paintMaterial.envMapIntensity =
+                  GRAPHICS_PRESET_MAP[this.settings.graphicsPreset].reflectionIntensity * reflBoost;
+                if (this.vehicle) {
+                  glbRig.root.position.set(this.vehicle.x, this.vehicle.y, this.vehicle.z);
+                  glbRig.root.rotation.order = 'YXZ';
+                  glbRig.root.rotation.set(this.groundPitchSmoothed, this.vehicle.heading, this.groundRollSmoothed);
+                  applyCarDamageVisuals(glbRig, this.vehicle.damage);
+                }
+                this.scene.add(glbRig.root);
+                this.carRig = glbRig;
+                this.renderer.shadowMap.needsUpdate = true;
+              } else {
+                glbRig.dispose();
+              }
+              finishOnce();
+            })
+            .catch(() => {
+              window.clearTimeout(fallbackTimer);
+              finishOnce();
+            });
+        } else {
+          finalizeStart();
+        }
       }, 45);
     }, 35);
   }
@@ -585,6 +729,26 @@ export class RacingEngine {
   }
 
   /**
+   * Engine ignition / start-stop button handler (strictly no-op in silent lobby).
+   */
+  public toggleEngineIgnition(): void {
+    if (this.mode !== 'race' || !this.vehicle) return;
+    const car = CAR_MAP[this.carId];
+    this.vehicle.engineOn = !this.vehicle.engineOn;
+    if (this.vehicle.engineOn) {
+      this.vehicle.startupTimer = 1.65;
+      this.vehicle.exhaustFlare = 1.0;
+      this.vehicle.rpm = Math.max(this.vehicle.rpm, car.idleRpm * 2.1);
+      this.audio.enterGameplay(car);
+      this.audio.playIgnition(car);
+    } else {
+      this.vehicle.throttle = 0;
+      this.vehicle.exhaustFlare = 0;
+    }
+    this.pushHudSnapshot();
+  }
+
+  /**
    * Free 360° horizontal & full vertical camera rotation via drag/touch.
    */
   public dragCamera(deltaX: number, deltaY: number): void {
@@ -636,7 +800,8 @@ export class RacingEngine {
     life: number,
     r: number,
     g: number,
-    b: number
+    b: number,
+    gravity = 4.2
   ): void {
     const p = this.particles[this.particleCursor];
     this.particleCursor = (this.particleCursor + 1) % this.MAX_PARTICLES;
@@ -651,6 +816,7 @@ export class RacingEngine {
     p.r = r;
     p.g = g;
     p.b = b;
+    p.gravity = gravity;
   }
 
   private startLoop(): void {
@@ -742,6 +908,7 @@ export class RacingEngine {
       const stepRes = stepVehiclePhysics(this.vehicle, this.input, car, this.trackData, dt, {
         drivingMode: this.settings.gameplay.drivingMode,
         transmission: this.settings.gameplay.transmission,
+        colliders: this.trackScene.colliders,
       });
 
       if (stepRes.gearChanged) {
@@ -799,20 +966,58 @@ export class RacingEngine {
         const rx = rearX + Math.cos(this.vehicle.heading) * side;
         const rz = rearZ - Math.sin(this.vehicle.heading) * side;
 
-        if (this.vehicle.surface === 'desert-sand' || this.trackData.spec.hasDust) {
-          this.spawnParticle(rx, this.vehicle.y + 0.25, rz, (Math.random() - 0.5) * 2.5, 1.2 + Math.random() * 1.8, (Math.random() - 0.5) * 2.5, 0.75, 0.85, 0.68, 0.46);
+        if (this.vehicle.surface === 'water') {
+          this.spawnParticle(rx, this.vehicle.y + 0.25, rz, (Math.random() - 0.5) * 4.5, 3.2 + Math.random() * 2.8, (Math.random() - 0.5) * 4.5, 0.52, 0.72, 0.88, 0.98);
+        } else if (this.vehicle.surface === 'sand' || this.vehicle.surface === 'desert-sand' || this.trackData.spec.hasDust) {
+          this.spawnParticle(rx, this.vehicle.y + 0.25, rz, (Math.random() - 0.5) * 2.5, 1.2 + Math.random() * 1.8, (Math.random() - 0.5) * 2.5, 0.75, 0.86, 0.71, 0.5);
         } else if (this.vehicle.surface === 'puddle' || this.vehicle.surface === 'mud') {
-          this.spawnParticle(rx, this.vehicle.y + 0.2, rz, (Math.random() - 0.5) * 3.8, 2.6 + Math.random() * 2.8, (Math.random() - 0.5) * 3.8, 0.48, 0.36, 0.29, 0.22);
+          this.spawnParticle(rx, this.vehicle.y + 0.2, rz, (Math.random() - 0.5) * 3.8, 2.6 + Math.random() * 2.8, (Math.random() - 0.5) * 3.8, 0.48, 0.38, 0.3, 0.22);
+        } else if (this.vehicle.surface === 'grass') {
+          this.spawnParticle(rx, this.vehicle.y + 0.2, rz, (Math.random() - 0.5) * 3.0, 1.4 + Math.random() * 1.6, (Math.random() - 0.5) * 3.0, 0.44, 0.42, 0.58, 0.3);
         } else if (this.vehicle.isDrifting || this.vehicle.handbrake > 0) {
           this.spawnParticle(rx, this.vehicle.y + 0.2, rz, (Math.random() - 0.5) * 1.8, 0.9 + Math.random() * 1.1, (Math.random() - 0.5) * 1.8, 0.65, 0.88, 0.9, 0.94);
         }
       }
     }
 
-    // Update car transform, suspension, steering wheel, wheels & lights
+    // Update car transform with 4-wheel terrain contact sampling (prevents sinking/floating on hills!)
     const v = this.vehicle;
-    this.carRig.root.position.set(v.x, v.y, v.z);
-    this.carRig.root.rotation.set(0, v.heading, 0);
+    const fwdX = Math.sin(v.heading);
+    const fwdZ = Math.cos(v.heading);
+    const rgtX = Math.cos(v.heading);
+    const rgtZ = -Math.sin(v.heading);
+    const halfWb = car.wheelBase * 0.5;
+    const halfTw = car.width * 0.42;
+
+    const sampleG = (wx: number, wz: number) => {
+      const q = queryTrackAt(this.trackData!, wx, wz, v.trackIndex);
+      return sampleTerrainHeight(this.trackData!, q.roadY, q.lateralOffset, wx, wz);
+    };
+    const hFL = sampleG(v.x + fwdX * halfWb - rgtX * halfTw, v.z + fwdZ * halfWb - rgtZ * halfTw);
+    const hFR = sampleG(v.x + fwdX * halfWb + rgtX * halfTw, v.z + fwdZ * halfWb + rgtZ * halfTw);
+    const hRL = sampleG(v.x - fwdX * halfWb - rgtX * halfTw, v.z - fwdZ * halfWb - rgtZ * halfTw);
+    const hRR = sampleG(v.x - fwdX * halfWb + rgtX * halfTw, v.z - fwdZ * halfWb + rgtZ * halfTw);
+    const avgWheelY = (hFL + hFR + hRL + hRR) * 0.25;
+    const frontH = (hFL + hFR) * 0.5;
+    const rearH = (hRL + hRR) * 0.5;
+    const leftH = (hFL + hRL) * 0.5;
+    const rightH = (hFR + hRR) * 0.5;
+    const groundedY = Math.max(v.y, avgWheelY);
+
+    const targetGroundPitch = Math.max(
+      -0.32,
+      Math.min(0.32, Math.atan2(rearH - frontH, car.wheelBase))
+    );
+    const targetGroundRoll = Math.max(
+      -0.28,
+      Math.min(0.28, Math.atan2(rightH - leftH, halfTw * 2))
+    );
+    this.groundPitchSmoothed = THREE.MathUtils.damp(this.groundPitchSmoothed, targetGroundPitch, 11, dt);
+    this.groundRollSmoothed = THREE.MathUtils.damp(this.groundRollSmoothed, targetGroundRoll, 11, dt);
+
+    this.carRig.root.position.set(v.x, groundedY + 0.01, v.z);
+    this.carRig.root.rotation.order = 'YXZ';
+    this.carRig.root.rotation.set(this.groundPitchSmoothed, v.heading, this.groundRollSmoothed);
     this.carRig.bodyGroup.position.y = v.suspensionBounce;
     this.carRig.bodyGroup.rotation.x = v.bodyPitch;
     this.carRig.bodyGroup.rotation.z = v.bodyRoll;
@@ -841,6 +1046,14 @@ export class RacingEngine {
     this.sunLight.position.set(v.x + 32, v.y + 48, v.z + 24);
     this.sunLight.target.position.set(v.x, v.y, v.z);
 
+    // Shimmering ocean & river ripple UV animation
+    if (this.trackScene.waterBumpTextures.length > 0) {
+      for (const tex of this.trackScene.waterBumpTextures) {
+        tex.offset.x = (tex.offset.x + dt * 0.045) % 1;
+        tex.offset.y = (tex.offset.y + dt * 0.08) % 1;
+      }
+    }
+
     // Subtle rain animation in Green Monsoon
     if (this.trackScene.rainPoints) {
       this.trackScene.rainPoints.position.set(v.x, v.y, v.z);
@@ -851,6 +1064,37 @@ export class RacingEngine {
         if (arr[i + 1] < 0) arr[i + 1] = 40;
       }
       posAttr.needsUpdate = true;
+    }
+
+    // Advance wind-responsive 3D grass shader uniforms
+    if (this.trackScene.windUniforms.length > 0) {
+      for (const u of this.trackScene.windUniforms) {
+        u.value += dt;
+      }
+    }
+
+    // Keep volumetric sunbeam god rays anchored near the player across 4-6km maps
+    if (this.trackScene.volumetricGroup) {
+      this.trackScene.volumetricGroup.position.set(v.x, v.y, v.z);
+    }
+
+    // Subtle sunlit ambient dust motes / drifting pollen (High+ presets)
+    const activePreset = GRAPHICS_PRESET_MAP[this.settings.graphicsPreset];
+    if (activePreset.enableAmbientDust && Math.random() < 0.22) {
+      const isForest = this.mapId === 'open-nature' || this.mapId === 'green-monsoon';
+      this.spawnParticle(
+        v.x + (Math.random() - 0.5) * 44,
+        v.y + 1.5 + Math.random() * 11,
+        v.z + (Math.random() - 0.5) * 44,
+        (Math.random() - 0.5) * 0.9,
+        -0.1 + Math.random() * 0.35,
+        (Math.random() - 0.5) * 0.9,
+        2.5 + Math.random() * 1.4,
+        isForest ? 0.96 : 0.98,
+        isForest ? 0.92 : 0.88,
+        isForest ? 0.65 : 0.72,
+        0.04
+      );
     }
 
     // Advance pooled particles
@@ -864,7 +1108,7 @@ export class RacingEngine {
 
     // Update Web Audio engine synth
     this.audio.updateTelemetry({
-      active: this.phase === 'playing' || this.phase === 'countdown',
+      active: (this.phase === 'playing' || this.phase === 'countdown') && v.engineOn,
       rpm: v.rpm,
       redlineRpm: car.redlineRpm,
       idleRpm: car.idleRpm,
@@ -914,7 +1158,7 @@ export class RacingEngine {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
-      p.vy -= 4.2 * dt;
+      p.vy -= p.gravity * dt;
       const a = Math.max(0, p.life / p.maxLife);
       pos[i * 3] = p.x;
       pos[i * 3 + 1] = p.y;
@@ -1038,7 +1282,7 @@ export class RacingEngine {
     const terrainY = sampleTerrainHeight(
       this.trackData,
       groundInfo.roadY,
-      Math.abs(groundInfo.lateralOffset),
+      groundInfo.lateralOffset,
       desiredX,
       desiredZ
     );
@@ -1088,16 +1332,18 @@ export class RacingEngine {
       activeDriftPoints: Math.round(v.activeDriftPoints),
       driftCombo: v.driftCombo,
       isDrifting: v.isDrifting,
+      isOffRoad: v.isOffRoad,
       damageTotal: Math.round(v.damage.total * 100),
       damageWindows: v.damage.windows,
       surface: v.surface,
-      countdown: Math.max(0, Math.ceil(this.countdownTimer)),
+      countdown: Math.min(3, Math.max(0, Math.ceil(this.countdownTimer))),
       cameraMode: this.cameraMode,
       wrongWay: v.speedKmh > 18 && dot < -0.35,
       fpsEstimate: Math.round(Math.min(60, this.fpsSamples)),
       carX: v.x,
       carZ: v.z,
       carHeading: v.heading,
+      engineOn: v.engineOn,
     });
   }
 
@@ -1115,6 +1361,7 @@ export class RacingEngine {
     }
     this.particlePoints.geometry.dispose();
     (this.particlePoints.material as THREE.Material).dispose();
+    this.trackEnvMapTex?.dispose();
     this.envMapTex?.dispose();
     this.audio.dispose();
     this.renderer.dispose();

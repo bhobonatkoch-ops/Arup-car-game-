@@ -1,14 +1,23 @@
-import { ArrowLeft, RotateCcw, Sliders } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowLeft, LogOut, RotateCcw, Sliders, Sparkles } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import {
+  getGoogleClientIdStatus,
+  isGoogleAuthConfigured,
+  signInWithGoogle,
+  signOutFromGoogle,
+} from '../game/googleAuth';
 import {
   createDefaultControls,
+  detectHardwareCapabilities,
   GRAPHICS_PRESETS,
   recommendGraphicsPreset,
 } from '../game/settings';
 import type {
   GameSettings,
   GraphicsPresetId,
+  HdrReflectionSettings,
   PlayerProfile,
+  ReflectionQuality,
 } from '../game/types';
 
 type SettingsTab =
@@ -76,6 +85,52 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>('graphics');
   const [googleMessage, setGoogleMessage] = useState<string | null>(null);
+  const [googleError, setGoogleError] = useState<string | null>(null);
+  const [googleBusy, setGoogleBusy] = useState(false);
+
+  const hwCaps = useMemo(() => detectHardwareCapabilities(), []);
+  const googleConfigured = isGoogleAuthConfigured();
+  const googleStatus = getGoogleClientIdStatus();
+
+  const updateHdr = (patch: Partial<HdrReflectionSettings>) => {
+    onUpdateSettings({
+      ...settings,
+      hdrReflections: { ...settings.hdrReflections, ...patch },
+    });
+  };
+
+  const handleGoogleSignIn = async () => {
+    setGoogleError(null);
+    setGoogleMessage(null);
+    setGoogleBusy(true);
+    try {
+      const user = await signInWithGoogle();
+      onUpdateProfile({
+        ...profile,
+        name: user.name || profile.name,
+        googleConnected: true,
+        googleEmail: user.email,
+        googlePicture: user.picture ?? null,
+      });
+      setGoogleMessage(`Signed in as ${user.email}`);
+    } catch (err) {
+      setGoogleError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleGoogleSignOut = () => {
+    signOutFromGoogle();
+    onUpdateProfile({
+      ...profile,
+      googleConnected: false,
+      googleEmail: null,
+      googlePicture: null,
+    });
+    setGoogleError(null);
+    setGoogleMessage('Signed out. Local offline progress remains saved.');
+  };
 
   const tabs: Array<{ id: SettingsTab; label: string }> = [
     { id: 'graphics', label: 'Graphics' },
@@ -238,6 +293,119 @@ export function SettingsModal({
                 >
                   Motion Blur: {settings.motionBlur ? 'On' : 'Off'}
                 </button>
+              </div>
+            </div>
+
+            {/* Dedicated HDR & Reflections section */}
+            <div className="rounded-xl border border-white/10 bg-[#121721] p-4 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-white/8 pb-3">
+                <div>
+                  <h4 className="flex items-center gap-2 font-display text-sm font-bold text-white">
+                    <Sparkles className="h-4 w-4 text-amber-400" />
+                    HDR & Reflections
+                  </h4>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    {hwCaps.summary}
+                  </p>
+                </div>
+                <span className="text-[11px] font-medium text-amber-300">
+                  {settings.hdrReflections.hdrEnabled ? 'HDR Active' : 'Standard Range'}
+                </span>
+              </div>
+
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {(
+                  [
+                    {
+                      key: 'hdrEnabled',
+                      label: 'HDR Tone Mapping',
+                      desc: hwCaps.supportsHdr
+                        ? 'Expanded dynamic highlights & contrast'
+                        : 'Defaults off on low-end GPUs',
+                    },
+                    {
+                      key: 'screenSpaceReflections',
+                      label: 'Screen-Space Reflections',
+                      desc: hwCaps.supportsSsr
+                        ? 'Hardware-assisted road & glass shimmer'
+                        : 'Auto-fallback on low-end hardware',
+                    },
+                    {
+                      key: 'envReflections',
+                      label: 'Environment Reflections',
+                      desc: 'Studio & sky reflections on PBR surfaces',
+                    },
+                    {
+                      key: 'carBodyReflections',
+                      label: 'Car Body Clearcoat',
+                      desc: 'Glossy metallic paint reflections',
+                    },
+                    {
+                      key: 'glassReflections',
+                      label: 'Glass & Skyscraper Sheen',
+                      desc: 'Windshield & city tower glass highlights',
+                    },
+                    {
+                      key: 'waterReflections',
+                      label: 'Ocean & River Reflections',
+                      desc: 'Animated reflective water surfaces',
+                    },
+                  ] as Array<{
+                    key: Exclude<keyof HdrReflectionSettings, 'reflectionQuality'>;
+                    label: string;
+                    desc: string;
+                  }>
+                ).map((item) => {
+                  const enabled = settings.hdrReflections[item.key];
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => updateHdr({ [item.key]: !enabled })}
+                      className={`rounded-lg border p-3 text-left transition-colors ${
+                        enabled
+                          ? 'border-amber-400/75 bg-amber-500/14'
+                          : 'border-white/10 bg-[#0d1117] hover:border-white/25'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-white">{item.label}</span>
+                        <span
+                          className={`font-mono-num text-[11px] font-bold ${
+                            enabled ? 'text-amber-400' : 'text-slate-500'
+                          }`}
+                        >
+                          {enabled ? 'ON' : 'OFF'}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] leading-snug text-slate-400">
+                        {item.desc}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <span className="text-xs font-semibold text-slate-200">
+                  Reflection Quality
+                </span>
+                <div className="flex gap-1.5">
+                  {(['low', 'medium', 'high', 'ultra'] as ReflectionQuality[]).map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => updateHdr({ reflectionQuality: q })}
+                      className={`min-h-[34px] rounded-md px-3 text-xs font-semibold capitalize transition-colors ${
+                        settings.hdrReflections.reflectionQuality === q
+                          ? 'bg-amber-500 text-[#0b0d10]'
+                          : 'border border-white/12 bg-[#0d1117] text-slate-300 hover:border-white/30'
+                      }`}
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </div>
@@ -608,26 +776,102 @@ export function SettingsModal({
               </p>
             </div>
 
-            <div className="border-t border-white/10 pt-4">
-              <div className="text-sm font-semibold text-white">
-                Optional Google Sign-In
+            <div className="border-t border-white/10 pt-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-semibold text-white">
+                    Google Account Login (Optional)
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Offline racing works permanently without signing in.
+                  </p>
+                </div>
+                <span className="text-[11px] font-medium text-amber-300 whitespace-nowrap">
+                  {profile.googleConnected
+                    ? 'Connected'
+                    : googleConfigured
+                      ? 'Ready'
+                      : 'Not Configured'}
+                </span>
               </div>
-              <p className="mt-1 text-xs text-slate-400">
-                Offline gameplay works permanently without signing in. Configure OAuth credentials in the Android/GitHub deployment to enable optional cloud profile sync.
-              </p>
-              <button
-                type="button"
-                onClick={() =>
-                  setGoogleMessage(
-                    'Offline mode active — configure an OAuth Client ID in your deployed Android/Web build to enable Google Sign-In.'
-                  )
-                }
-                className="mt-3 min-h-[40px] rounded-lg border border-white/15 bg-[#0d1117] px-4 text-xs font-semibold text-slate-200 hover:border-amber-400/60"
-              >
-                Check Google Sign-In Setup
-              </button>
+
+              {profile.googleConnected ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-400/35 bg-emerald-500/10 p-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {profile.googlePicture ? (
+                      <img
+                        src={profile.googlePicture}
+                        alt=""
+                        className="h-9 w-9 rounded-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500/25 text-xs font-bold text-emerald-200">
+                        {profile.name.slice(0, 1).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-white">
+                        {profile.name}
+                      </div>
+                      <div className="truncate text-xs text-emerald-200">
+                        {profile.googleEmail}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignOut}
+                    className="flex min-h-[38px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#0d1117] px-3.5 text-xs font-semibold text-slate-200 hover:border-red-400 hover:text-white"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Sign Out
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={googleBusy}
+                    onClick={handleGoogleSignIn}
+                    className="flex min-h-[42px] items-center justify-center gap-2.5 rounded-lg border border-white/20 bg-white px-4 text-sm font-semibold text-slate-900 hover:bg-slate-100 disabled:opacity-60"
+                  >
+                    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.49 12.27c0-.82-.07-1.64-.21-2.44H12v4.62h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.8Z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3c-1.07.72-2.45 1.15-4.08 1.15-3.13 0-5.79-2.12-6.74-4.96H1.26v3.1A12 12 0 0 0 12 24Z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.26 14.28a7.2 7.2 0 0 1 0-4.56v-3.1H1.26a12 12 0 0 0 0 10.76l4-3.1Z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.26 6.62l4 3.1C6.21 6.89 8.87 4.77 12 4.77Z"
+                      />
+                    </svg>
+                    {googleBusy ? 'Connecting...' : 'Sign in with Google'}
+                  </button>
+
+                  {!googleConfigured && (
+                    <div className="rounded-lg border border-amber-400/25 bg-[#0d1117] p-3 text-[11px] leading-relaxed text-slate-300">
+                      <div className="font-semibold text-amber-300">{googleStatus}</div>
+                      <p className="mt-1 text-slate-400">
+                        To enable real Google login, create an OAuth 2.0 Web Client ID in Google Cloud Console, add this app origin to Authorized JavaScript origins, and set <code className="text-slate-200">VITE_GOOGLE_CLIENT_ID</code> in <code className="text-slate-200">.env</code> (see <code className="text-slate-200">docs/ANDROID_BUILD.md</code> for Android SHA-1 setup).
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {googleMessage && (
-                <p className="mt-2 text-xs text-amber-300">{googleMessage}</p>
+                <p className="text-xs text-emerald-300">{googleMessage}</p>
+              )}
+              {googleError && (
+                <p className="text-xs text-red-300">{googleError}</p>
               )}
             </div>
           </div>

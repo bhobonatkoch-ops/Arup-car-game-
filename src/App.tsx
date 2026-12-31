@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { FullMapModal } from './components/FullMapModal';
 import { GaragePanel } from './components/GaragePanel';
 import { LoadingOverlay } from './components/LoadingOverlay';
 import { LobbyOverlay } from './components/LobbyOverlay';
@@ -10,9 +11,15 @@ import { SettingsModal } from './components/SettingsModal';
 import { TouchControlEditor } from './components/TouchControlEditor';
 import { CAR_MAP } from './game/cars';
 import { MAP_SPEC_MAP } from './game/maps';
-import { LocalMultiplayerClient } from './game/multiplayer';
+import {
+  LocalMultiplayerClient,
+  type LanConnectionStatus,
+  type LanServerInfo,
+  type RoomSummary,
+} from './game/multiplayer';
 import { RacingEngine } from './game/RacingEngine';
 import {
+  GRAPHICS_PRESET_MAP,
   loadProfile,
   loadRecords,
   loadSelection,
@@ -51,6 +58,7 @@ const INITIAL_HUD: HudSnapshot = {
   activeDriftPoints: 0,
   driftCombo: 1,
   isDrifting: false,
+  isOffRoad: false,
   damageTotal: 0,
   damageWindows: 0,
   surface: 'asphalt',
@@ -61,6 +69,7 @@ const INITIAL_HUD: HudSnapshot = {
   carX: 0,
   carZ: 0,
   carHeading: 0,
+  engineOn: true,
 };
 
 export default function App() {
@@ -80,6 +89,7 @@ export default function App() {
   const [profile, setProfile] = useState<PlayerProfile>(() => loadProfile());
   const [records, setRecords] = useState<RaceRecords>(() => loadRecords());
   const [showControlEditor, setShowControlEditor] = useState(false);
+  const [showFullMap, setShowFullMap] = useState(false);
 
   const [racePhase, setRacePhase] = useState<RacePhase>('countdown');
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
@@ -91,6 +101,10 @@ export default function App() {
     damagePct: number;
   } | null>(null);
   const [room, setRoom] = useState<MultiplayerRoomInfo | null>(null);
+  const [mpStatus, setMpStatus] = useState<LanConnectionStatus>('disconnected');
+  const [mpError, setMpError] = useState<string | null>(null);
+  const [lanInfo, setLanInfo] = useState<LanServerInfo | null>(null);
+  const [availableRooms, setAvailableRooms] = useState<RoomSummary[]>([]);
 
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<RacingEngine | null>(null);
@@ -128,10 +142,14 @@ export default function App() {
     engineRef.current?.applySettings(next);
   }, []);
 
-  const handleUpdateProfile = useCallback((next: PlayerProfile) => {
-    setProfile(next);
-    saveProfile(next);
-  }, []);
+  const handleUpdateProfile = useCallback(
+    (next: PlayerProfile) => {
+      setProfile(next);
+      saveProfile(next);
+      mpRef.current?.updateMember(next.name, selectedCarId);
+    },
+    [selectedCarId]
+  );
 
   const startRace = useCallback(
     (carOverride?: CarId, mapOverride?: MapId) => {
@@ -143,8 +161,6 @@ export default function App() {
       setFinishSummary(null);
       setLoadProgress({ value: 5, label: 'Preparing vehicle...' });
       setScreen('loading');
-      engineRef.current?.audio.unlock();
-      engineRef.current?.audio.playUiClick();
       engineRef.current?.startRace(c, m);
     },
     [selectedCarId, selectedMapId]
@@ -210,10 +226,16 @@ export default function App() {
     });
     engineRef.current = engine;
 
-    const mp = new LocalMultiplayerClient(
-      (nextRoom) => setRoom(nextRoom),
-      (mapId) => startRaceRef.current(undefined, mapId)
-    );
+    const mp = new LocalMultiplayerClient({
+      onRoomUpdate: (nextRoom) => setRoom(nextRoom),
+      onRaceStart: (mapId) => startRaceRef.current(undefined, mapId),
+      onStatusChange: (st) => setMpStatus(st),
+      onError: (err) => setMpError(err),
+      onRoomList: (rooms) => setAvailableRooms(rooms),
+    });
+    mp.fetchLanInfo().then((info) => {
+      if (info) setLanInfo(info);
+    });
     mpRef.current = mp;
     engine.setMultiplayerClient(mp);
 
@@ -298,6 +320,15 @@ export default function App() {
         engineRef.current?.resetRaceState();
         return;
       }
+      if (e.code === 'KeyI' && !e.repeat) {
+        engineRef.current?.toggleEngineIgnition();
+        return;
+      }
+      if (e.code === 'Tab' && !e.repeat) {
+        e.preventDefault();
+        setShowFullMap((prev) => !prev);
+        return;
+      }
       if (e.code === 'KeyM' && !e.repeat) {
         setSettings((prev) => {
           const next = {
@@ -345,7 +376,9 @@ export default function App() {
 
   // Free 360-degree camera touch/mouse drag directly on viewport
   const onCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    engineRef.current?.audio.unlock();
+    if (screenRef.current === 'racing') {
+      engineRef.current?.audio.unlock();
+    }
     dragPointerRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -376,7 +409,8 @@ export default function App() {
   };
 
   const returnToLobby = () => {
-    engineRef.current?.audio.playUiClick();
+    engineRef.current?.audio.enterLobby();
+    setShowFullMap(false);
     setFinishSummary(null);
     setScreen('lobby');
     engineRef.current?.enterShowroom(selectedCarId);
@@ -384,6 +418,14 @@ export default function App() {
 
   const selectedCar = CAR_MAP[selectedCarId];
   const selectedMap = MAP_SPEC_MAP[selectedMapId];
+  const activePreset = GRAPHICS_PRESET_MAP[settings.graphicsPreset];
+  const hdrActive = settings.hdrReflections.hdrEnabled;
+  const colorGradeFilter =
+    screen === 'racing' && activePreset.enableColorGrading
+      ? `contrast(${(selectedMap.gradeContrast * (hdrActive ? 1.05 : 1)).toFixed(2)}) saturate(${(
+          selectedMap.gradeSaturation * (hdrActive ? 1.06 : 1)
+        ).toFixed(2)}) brightness(${(selectedMap.gradeBrightness * (hdrActive ? 1.02 : 1)).toFixed(2)})`
+      : 'none';
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#0b0d10]">
@@ -394,6 +436,7 @@ export default function App() {
         onPointerMove={onCanvasPointerMove}
         onPointerUp={onCanvasPointerUp}
         onPointerCancel={onCanvasPointerUp}
+        style={{ filter: colorGradeFilter }}
         className="absolute inset-0 h-full w-full cursor-grab active:cursor-grabbing"
       />
 
@@ -428,6 +471,7 @@ export default function App() {
             engineRef.current?.audio.playUiClick();
             setSelectedCarId(id);
             engineRef.current?.setShowroomCar(id);
+            mpRef.current?.updateMember(profile.name, id);
           }}
           onBack={() => {
             engineRef.current?.audio.playUiClick();
@@ -459,6 +503,10 @@ export default function App() {
           selectedCarId={selectedCarId}
           selectedMapId={selectedMapId}
           room={room}
+          status={mpStatus}
+          error={mpError}
+          lanInfo={lanInfo}
+          availableRooms={availableRooms}
           onCreateRoom={() => {
             engineRef.current?.audio.playUiClick();
             mpRef.current?.createRoom(profile.name, selectedCarId, selectedMapId);
@@ -472,6 +520,8 @@ export default function App() {
             mpRef.current?.leaveRoom();
           }}
           onStartRace={() => mpRef.current?.startRoomRace()}
+          onRefreshRooms={() => mpRef.current?.refreshRooms()}
+          onReconnect={() => mpRef.current?.connectWebSocket()}
           onBack={() => {
             engineRef.current?.audio.playUiClick();
             setScreen('lobby');
@@ -510,7 +560,19 @@ export default function App() {
             onPause={() =>
               engineRef.current?.setPhase(racePhase === 'paused' ? 'playing' : 'paused')
             }
+            onOpenMap={() => setShowFullMap(true)}
+            onToggleIgnition={() => engineRef.current?.toggleEngineIgnition()}
           />
+
+          {showFullMap && (
+            <FullMapModal
+              mapId={selectedMapId}
+              carX={hud.carX}
+              carZ={hud.carZ}
+              carHeading={hud.carHeading}
+              onClose={() => setShowFullMap(false)}
+            />
+          )}
 
           {racePhase === 'paused' && (
             <PauseModal

@@ -62,7 +62,7 @@ export function MapSelectPanel({
         </button>
       </div>
 
-      <div className="my-auto grid gap-4 py-6 md:grid-cols-3">
+      <div className="my-auto grid gap-3.5 py-4 sm:grid-cols-2 lg:grid-cols-3">
         {MAP_CATALOG.map((map) => {
           const active = map.id === selectedMapId;
           const bestTime = records.bestTimes[map.id];

@@ -102,6 +102,21 @@ export function GaragePanel({
                     {item.brand}
                   </span>
                   <span className="text-[11px] text-slate-400">{item.model}</span>
+                  <span
+                    className={`mt-1 text-[9px] font-semibold uppercase tracking-wider ${
+                      item.modelStatus === 'uploaded-glb'
+                        ? 'text-emerald-400'
+                        : item.modelStatus === 'pending-upload'
+                          ? 'text-amber-400/90'
+                          : 'text-slate-400'
+                    }`}
+                  >
+                    {item.modelStatus === 'uploaded-glb'
+                      ? 'Uploaded GLB'
+                      : item.modelStatus === 'pending-upload'
+                        ? 'Pending upload'
+                        : 'Procedural PBR'}
+                  </span>
                 </button>
               );
             })}

@@ -6,7 +6,12 @@ export type CarId =
   | 'koenigsegg'
   | 'dodge';
 
-export type MapId = 'zigzag-drag' | 'desert-drift' | 'green-monsoon';
+export type MapId =
+  | 'zigzag-drag'
+  | 'desert-drift'
+  | 'green-monsoon'
+  | 'coastal-city'
+  | 'open-nature';
 
 export type GraphicsPresetId =
   | 'super-smooth'
@@ -19,6 +24,8 @@ export type GraphicsPresetId =
 
 export type FpsLimit = 30 | 60;
 
+export type ReflectionQuality = 'low' | 'medium' | 'high' | 'ultra';
+
 export type AppScreen =
   | 'lobby'
   | 'cars'
@@ -30,13 +37,29 @@ export type AppScreen =
 
 export type RacePhase = 'countdown' | 'playing' | 'paused' | 'finished';
 
-export type SurfaceType = 'asphalt' | 'desert-sand' | 'mud' | 'puddle' | 'offroad';
+export type SurfaceType =
+  | 'asphalt'
+  | 'desert-sand'
+  | 'mud'
+  | 'puddle'
+  | 'grass'
+  | 'concrete'
+  | 'water'
+  | 'sand'
+  | 'offroad';
 
 export type TransmissionMode = 'manual' | 'assisted';
 
 export type DrivingMode = 'manual' | 'assisted';
 
 export type CameraMode = 'chase' | 'far' | 'hood';
+
+export interface WorldCollider {
+  x: number;
+  z: number;
+  radius: number;
+  kind: 'tree' | 'building' | 'rock' | 'pole';
+}
 
 export interface EngineSoundProfile {
   baseFreq: number;
@@ -52,12 +75,12 @@ export interface EngineSoundProfile {
 }
 
 export interface CarHandlingSpec {
-  grip: number; // Lateral traction multiplier (0.85 - 1.25)
-  driftFactor: number; // Ease of initiating drift (0.85 - 1.35)
-  steerResponse: number; // Steering angular agility (0.9 - 1.3)
-  suspensionStiffness: number; // Body pitch/roll damping
-  massFactor: number; // Inertia feel during braking/collisions
-  aeroStability: number; // High-speed stability > 300 km/h
+  grip: number;
+  driftFactor: number;
+  steerResponse: number;
+  suspensionStiffness: number;
+  massFactor: number;
+  aeroStability: number;
 }
 
 export interface CarSpec {
@@ -90,6 +113,9 @@ export interface CarSpec {
   height: number;
   wheelBase: number;
   wheelRadius: number;
+  glbUrl?: string;
+  modelStatus?: 'uploaded-glb' | 'procedural' | 'pending-upload';
+  modelNote?: string;
 }
 
 export interface MapSpec {
@@ -113,10 +139,17 @@ export interface MapSpec {
   hemiSky: string;
   hemiGround: string;
   hasTrees: boolean;
+  hasGrass: boolean;
   hasRain: boolean;
   hasDust: boolean;
   hasPuddles: boolean;
-  difficulty: 'Medium' | 'Hard' | 'Extreme';
+  hasOcean: boolean;
+  hasCity: boolean;
+  hasRiver: boolean;
+  difficulty: 'Easy' | 'Medium' | 'Hard' | 'Extreme';
+  gradeContrast: number;
+  gradeSaturation: number;
+  gradeBrightness: number;
 }
 
 export interface GraphicsPresetConfig {
@@ -127,15 +160,38 @@ export interface GraphicsPresetConfig {
   shadows: boolean;
   shadowMapSize: number;
   drawDistance: number;
-  vegetationDensity: number; // 0.15 - 1.0
-  particleQuality: number; // 0.25 - 1.0
-  reflectionIntensity: number; // 0.2 - 1.35
+  vegetationDensity: number;
+  grassDensity: number;
+  particleQuality: number;
+  reflectionIntensity: number;
   exposure: number;
   antialiasPreferred: boolean;
   postContrast: number;
   postSaturation: number;
   fogMultiplier: number;
   rainDensity: number;
+  enableNormalMaps: boolean;
+  enableRoughnessMaps: boolean;
+  enableAo: boolean;
+  enableHdriSky: boolean;
+  enableVolumetricRays: boolean;
+  enableColorGrading: boolean;
+  enableSubsurface: boolean;
+  enableWindGrass: boolean;
+  enableDetailedTrees: boolean;
+  enablePlanarReflections: boolean;
+  enableAmbientDust: boolean;
+  textureSize: 256 | 512 | 1024;
+}
+
+export interface HdrReflectionSettings {
+  hdrEnabled: boolean;
+  screenSpaceReflections: boolean;
+  envReflections: boolean;
+  carBodyReflections: boolean;
+  glassReflections: boolean;
+  waterReflections: boolean;
+  reflectionQuality: ReflectionQuality;
 }
 
 export interface AudioSettings {
@@ -148,10 +204,10 @@ export interface AudioSettings {
 }
 
 export interface CameraSettings {
-  sensitivity: number; // 0.3 - 2.0
-  followSpeed: number; // 0.4 - 2.0
-  distance: number; // 5.5 - 11
-  height: number; // 1.8 - 4.5
+  sensitivity: number;
+  followSpeed: number;
+  distance: number;
+  height: number;
 }
 
 export interface GameplaySettings {
@@ -174,10 +230,10 @@ export interface ControlButtonLayout {
     | 'gearDown'
     | 'nitro';
   label: string;
-  x: number; // percentage of viewport width (0 - 100)
-  y: number; // percentage of viewport height (0 - 100)
-  size: number; // scale multiplier (0.7 - 1.5)
-  opacity: number; // 0.25 - 1.0
+  x: number;
+  y: number;
+  size: number;
+  opacity: number;
 }
 
 export interface PlayerProfile {
@@ -185,6 +241,7 @@ export interface PlayerProfile {
   avatarColor: string;
   googleConnected: boolean;
   googleEmail: string | null;
+  googlePicture: string | null;
   totalDistanceKm: number;
   bestDriftScore: number;
   racesCompleted: number;
@@ -194,6 +251,7 @@ export interface GameSettings {
   graphicsPreset: GraphicsPresetId;
   fpsLimit: FpsLimit;
   motionBlur: boolean;
+  hdrReflections: HdrReflectionSettings;
   audio: AudioSettings;
   camera: CameraSettings;
   gameplay: GameplaySettings;
@@ -201,11 +259,11 @@ export interface GameSettings {
 }
 
 export interface DamageState {
-  frontBumper: number; // 0..1
-  bonnet: number; // 0..1
-  frontPanels: number; // 0..1
-  windows: number; // 0..1 (>0.5 cracked, >0.85 shattered)
-  total: number; // 0..1
+  frontBumper: number;
+  bonnet: number;
+  frontPanels: number;
+  windows: number;
+  total: number;
   glassBrokenPlayed: boolean;
 }
 
@@ -218,17 +276,17 @@ export interface VehiclePhysicsState {
   speedMs: number;
   speedKmh: number;
   displaySpeedKmh: number;
-  heading: number; // radians, 0 = +Z
+  heading: number;
   angularVelocity: number;
-  steerAngle: number; // front wheel angle radians
-  visualSteer: number; // normalized -1..1
-  gear: number; // -1 = R, 0 = N, 1..6 = Gears 1-6
+  steerAngle: number;
+  visualSteer: number;
+  gear: number;
   rpm: number;
   shiftTimer: number;
   throttle: number;
   brake: number;
   handbrake: number;
-  nitro: number; // 0..100
+  nitro: number;
   nitroActive: boolean;
   isDrifting: boolean;
   driftAngle: number;
@@ -242,17 +300,19 @@ export interface VehiclePhysicsState {
   bodyPitch: number;
   bodyRoll: number;
   distanceTraveled: number;
-  trackProgress: number; // 0..1
-  lateralOffset: number; // distance from road centerline
+  trackProgress: number;
+  lateralOffset: number;
   trackIndex: number;
   surface: SurfaceType;
+  isOffRoad: boolean;
   isBrakingLights: boolean;
   isReversingLights: boolean;
   damage: DamageState;
   collisionImpulse: number;
   collisionCooldown: number;
-  startupTimer: number; // ignition sequence timer (s)
-  exhaustFlare: number; // 0..1
+  startupTimer: number;
+  exhaustFlare: number;
+  engineOn: boolean;
 }
 
 export interface InputState {
@@ -287,6 +347,7 @@ export interface HudSnapshot {
   activeDriftPoints: number;
   driftCombo: number;
   isDrifting: boolean;
+  isOffRoad: boolean;
   damageTotal: number;
   damageWindows: number;
   surface: SurfaceType;
@@ -297,6 +358,8 @@ export interface HudSnapshot {
   carX: number;
   carZ: number;
   carHeading: number;
+  engineOn: boolean;
+  modelLoading?: boolean;
 }
 
 export interface LocalPeerState {

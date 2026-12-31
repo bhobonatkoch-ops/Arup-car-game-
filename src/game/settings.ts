@@ -3,6 +3,7 @@ import type {
   GameSettings,
   GraphicsPresetConfig,
   GraphicsPresetId,
+  HdrReflectionSettings,
   PlayerProfile,
   RaceRecords,
 } from './types';
@@ -15,124 +16,215 @@ export const GRAPHICS_PRESETS: GraphicsPresetConfig[] = [
     pixelRatioScale: 0.65,
     shadows: false,
     shadowMapSize: 256,
-    drawDistance: 280,
-    vegetationDensity: 0.22,
+    drawDistance: 320,
+    vegetationDensity: 0.25,
+    grassDensity: 0.18,
     particleQuality: 0.25,
-    reflectionIntensity: 0.25,
+    reflectionIntensity: 0.28,
     exposure: 1.0,
     antialiasPreferred: false,
     postContrast: 1.0,
     postSaturation: 1.0,
-    fogMultiplier: 1.55,
+    fogMultiplier: 1.4,
     rainDensity: 0.2,
+    enableNormalMaps: false,
+    enableRoughnessMaps: false,
+    enableAo: false,
+    enableHdriSky: false,
+    enableVolumetricRays: false,
+    enableColorGrading: false,
+    enableSubsurface: false,
+    enableWindGrass: false,
+    enableDetailedTrees: false,
+    enablePlanarReflections: false,
+    enableAmbientDust: false,
+    textureSize: 256,
   },
   {
     id: 'smooth',
     label: 'Smooth',
-    description: 'Stable frame rates with clean low-detail visuals',
+    description: 'Stable frame rates with clean grass & lighting',
     pixelRatioScale: 0.78,
     shadows: false,
     shadowMapSize: 512,
-    drawDistance: 380,
-    vegetationDensity: 0.38,
-    particleQuality: 0.42,
-    reflectionIntensity: 0.4,
-    exposure: 1.04,
+    drawDistance: 430,
+    vegetationDensity: 0.42,
+    grassDensity: 0.35,
+    particleQuality: 0.45,
+    reflectionIntensity: 0.45,
+    exposure: 1.03,
     antialiasPreferred: false,
     postContrast: 1.02,
     postSaturation: 1.03,
-    fogMultiplier: 1.32,
-    rainDensity: 0.38,
+    fogMultiplier: 1.24,
+    rainDensity: 0.4,
+    enableNormalMaps: false,
+    enableRoughnessMaps: false,
+    enableAo: false,
+    enableHdriSky: false,
+    enableVolumetricRays: false,
+    enableColorGrading: false,
+    enableSubsurface: false,
+    enableWindGrass: false,
+    enableDetailedTrees: false,
+    enablePlanarReflections: false,
+    enableAmbientDust: false,
+    textureSize: 256,
   },
   {
     id: 'balanced',
     label: 'Balanced',
-    description: 'Recommended mix of visual detail and smoothness',
-    pixelRatioScale: 0.92,
+    description: 'Recommended mix of shadows, AO & smooth FPS',
+    pixelRatioScale: 0.94,
     shadows: true,
-    shadowMapSize: 512,
-    drawDistance: 520,
-    vegetationDensity: 0.58,
-    particleQuality: 0.62,
-    reflectionIntensity: 0.65,
-    exposure: 1.08,
+    shadowMapSize: 1024,
+    drawDistance: 580,
+    vegetationDensity: 0.64,
+    grassDensity: 0.58,
+    particleQuality: 0.66,
+    reflectionIntensity: 0.78,
+    exposure: 1.06,
     antialiasPreferred: true,
-    postContrast: 1.04,
-    postSaturation: 1.06,
-    fogMultiplier: 1.12,
-    rainDensity: 0.6,
+    postContrast: 1.03,
+    postSaturation: 1.04,
+    fogMultiplier: 1.05,
+    rainDensity: 0.65,
+    enableNormalMaps: false,
+    enableRoughnessMaps: true,
+    enableAo: true,
+    enableHdriSky: false,
+    enableVolumetricRays: false,
+    enableColorGrading: false,
+    enableSubsurface: false,
+    enableWindGrass: true,
+    enableDetailedTrees: false,
+    enablePlanarReflections: false,
+    enableAmbientDust: false,
+    textureSize: 512,
   },
   {
     id: 'high',
     label: 'High',
-    description: 'Crisp shadows, richer foliage and sharper reflections',
-    pixelRatioScale: 1.0,
+    description: 'Full cinematic PBR, HDRI sky, god rays & branching trees',
+    pixelRatioScale: 1.04,
     shadows: true,
     shadowMapSize: 1024,
-    drawDistance: 680,
-    vegetationDensity: 0.75,
-    particleQuality: 0.8,
-    reflectionIntensity: 0.88,
-    exposure: 1.1,
+    drawDistance: 780,
+    vegetationDensity: 0.85,
+    grassDensity: 0.82,
+    particleQuality: 0.88,
+    reflectionIntensity: 1.05,
+    exposure: 1.08,
     antialiasPreferred: true,
-    postContrast: 1.06,
+    postContrast: 1.07,
     postSaturation: 1.08,
-    fogMultiplier: 0.95,
-    rainDensity: 0.8,
+    fogMultiplier: 0.82,
+    rainDensity: 0.85,
+    enableNormalMaps: true,
+    enableRoughnessMaps: true,
+    enableAo: true,
+    enableHdriSky: true,
+    enableVolumetricRays: true,
+    enableColorGrading: true,
+    enableSubsurface: true,
+    enableWindGrass: true,
+    enableDetailedTrees: true,
+    enablePlanarReflections: true,
+    enableAmbientDust: true,
+    textureSize: 512,
   },
   {
     id: 'ultra',
     label: 'Ultra',
-    description: 'Maximum foliage, extended sightlines and rich particles',
-    pixelRatioScale: 1.15,
+    description: 'Dense branching forests, sharp shadows & rich reflections',
+    pixelRatioScale: 1.18,
     shadows: true,
-    shadowMapSize: 1024,
-    drawDistance: 840,
-    vegetationDensity: 0.92,
-    particleQuality: 0.92,
-    reflectionIntensity: 1.05,
-    exposure: 1.13,
+    shadowMapSize: 2048,
+    drawDistance: 960,
+    vegetationDensity: 0.96,
+    grassDensity: 0.95,
+    particleQuality: 0.96,
+    reflectionIntensity: 1.18,
+    exposure: 1.1,
     antialiasPreferred: true,
-    postContrast: 1.08,
-    postSaturation: 1.12,
-    fogMultiplier: 0.82,
-    rainDensity: 0.92,
+    postContrast: 1.09,
+    postSaturation: 1.1,
+    fogMultiplier: 0.72,
+    rainDensity: 0.95,
+    enableNormalMaps: true,
+    enableRoughnessMaps: true,
+    enableAo: true,
+    enableHdriSky: true,
+    enableVolumetricRays: true,
+    enableColorGrading: true,
+    enableSubsurface: true,
+    enableWindGrass: true,
+    enableDetailedTrees: true,
+    enablePlanarReflections: true,
+    enableAmbientDust: true,
+    textureSize: 512,
   },
   {
     id: 'hd',
     label: 'HD',
-    description: 'High-resolution clarity with deep lighting contrast',
-    pixelRatioScale: 1.35,
+    description: 'High-resolution 1K textures with crisp cinematic lighting',
+    pixelRatioScale: 1.32,
     shadows: true,
     shadowMapSize: 2048,
-    drawDistance: 980,
+    drawDistance: 1080,
     vegetationDensity: 1.0,
+    grassDensity: 1.0,
     particleQuality: 1.0,
-    reflectionIntensity: 1.18,
-    exposure: 1.15,
+    reflectionIntensity: 1.28,
+    exposure: 1.12,
     antialiasPreferred: true,
     postContrast: 1.1,
-    postSaturation: 1.14,
-    fogMultiplier: 0.75,
+    postSaturation: 1.12,
+    fogMultiplier: 0.68,
     rainDensity: 1.0,
+    enableNormalMaps: true,
+    enableRoughnessMaps: true,
+    enableAo: true,
+    enableHdriSky: true,
+    enableVolumetricRays: true,
+    enableColorGrading: true,
+    enableSubsurface: true,
+    enableWindGrass: true,
+    enableDetailedTrees: true,
+    enablePlanarReflections: true,
+    enableAmbientDust: true,
+    textureSize: 1024,
   },
   {
     id: 'hdr',
     label: 'HDR',
-    description: 'Cinema-grade dynamic range, vivid reflections & tone curve',
-    pixelRatioScale: 1.5,
+    description: 'Cinema dynamic range, full planar reflections & vivid grading',
+    pixelRatioScale: 1.48,
     shadows: true,
     shadowMapSize: 2048,
-    drawDistance: 1120,
+    drawDistance: 1220,
     vegetationDensity: 1.0,
+    grassDensity: 1.0,
     particleQuality: 1.0,
-    reflectionIntensity: 1.35,
-    exposure: 1.22,
+    reflectionIntensity: 1.42,
+    exposure: 1.18,
     antialiasPreferred: true,
-    postContrast: 1.16,
-    postSaturation: 1.2,
-    fogMultiplier: 0.68,
+    postContrast: 1.12,
+    postSaturation: 1.14,
+    fogMultiplier: 0.6,
     rainDensity: 1.0,
+    enableNormalMaps: true,
+    enableRoughnessMaps: true,
+    enableAo: true,
+    enableHdriSky: true,
+    enableVolumetricRays: true,
+    enableColorGrading: true,
+    enableSubsurface: true,
+    enableWindGrass: true,
+    enableDetailedTrees: true,
+    enablePlanarReflections: true,
+    enableAmbientDust: true,
+    textureSize: 1024,
   },
 ];
 
@@ -144,6 +236,49 @@ export const GRAPHICS_PRESET_MAP: Record<GraphicsPresetId, GraphicsPresetConfig>
     },
     {} as Record<GraphicsPresetId, GraphicsPresetConfig>
   );
+
+export function isLowEndDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const cores = navigator.hardwareConcurrency || 4;
+  const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory || 4;
+  const isMobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+  return mem <= 3 || (isMobile && cores <= 4);
+}
+
+export function detectHardwareCapabilities(): {
+  lowEnd: boolean;
+  supportsHdr: boolean;
+  supportsSsr: boolean;
+  summary: string;
+} {
+  const lowEnd = isLowEndDevice();
+  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
+  const mem =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory || 4
+      : 4;
+  return {
+    lowEnd,
+    supportsHdr: !lowEnd,
+    supportsSsr: !lowEnd && cores >= 4,
+    summary: lowEnd
+      ? `Low-memory mobile profile (${cores} cores, ~${mem} GB) — HDR & SSR default off`
+      : `Standard/High profile (${cores} cores, ~${mem} GB) — Hardware-aware reflections ready`,
+  };
+}
+
+export function createDefaultHdrReflections(): HdrReflectionSettings {
+  const lowEnd = isLowEndDevice();
+  return {
+    hdrEnabled: false, // Never enabled by default on low-end (or silently costly)
+    screenSpaceReflections: !lowEnd,
+    envReflections: true,
+    carBodyReflections: true,
+    glassReflections: true,
+    waterReflections: !lowEnd,
+    reflectionQuality: lowEnd ? 'low' : 'medium',
+  };
+}
 
 export function createDefaultControls(): Record<
   ControlButtonLayout['id'],
@@ -163,10 +298,12 @@ export function createDefaultControls(): Record<
 }
 
 export function createDefaultSettings(): GameSettings {
+  const lowEnd = isLowEndDevice();
   return {
-    graphicsPreset: 'balanced',
-    fpsLimit: 60,
+    graphicsPreset: lowEnd ? 'super-smooth' : 'balanced',
+    fpsLimit: lowEnd ? 30 : 60,
     motionBlur: false,
+    hdrReflections: createDefaultHdrReflections(),
     audio: {
       master: 0.85,
       engine: 0.9,
@@ -198,6 +335,7 @@ export function createDefaultProfile(): PlayerProfile {
     avatarColor: '#f59e0b',
     googleConnected: false,
     googleEmail: null,
+    googlePicture: null,
     totalDistanceKm: 0,
     bestDriftScore: 0,
     racesCompleted: 0,
@@ -217,8 +355,8 @@ export function recommendGraphicsPreset(): GraphicsPresetId {
 }
 
 const KEYS = {
-  settings: 'ehr_settings_v1',
-  profile: 'ehr_profile_v1',
+  settings: 'ehr_settings_v2',
+  profile: 'ehr_profile_v2',
   records: 'ehr_records_v1',
   selectedCar: 'ehr_selected_car_v1',
   selectedMap: 'ehr_selected_map_v1',
@@ -227,12 +365,16 @@ const KEYS = {
 export function loadSettings(): GameSettings {
   const defaults = createDefaultSettings();
   try {
-    const raw = localStorage.getItem(KEYS.settings);
+    const raw = localStorage.getItem(KEYS.settings) || localStorage.getItem('ehr_settings_v1');
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<GameSettings>;
     return {
       ...defaults,
       ...parsed,
+      hdrReflections: {
+        ...defaults.hdrReflections,
+        ...(parsed.hdrReflections || {}),
+      },
       audio: { ...defaults.audio, ...(parsed.audio || {}) },
       camera: { ...defaults.camera, ...(parsed.camera || {}) },
       gameplay: { ...defaults.gameplay, ...(parsed.gameplay || {}) },
@@ -247,14 +389,14 @@ export function saveSettings(settings: GameSettings): void {
   try {
     localStorage.setItem(KEYS.settings, JSON.stringify(settings));
   } catch {
-    // Ignore storage quota failures
+    // Ignore storage errors
   }
 }
 
 export function loadProfile(): PlayerProfile {
   const defaults = createDefaultProfile();
   try {
-    const raw = localStorage.getItem(KEYS.profile);
+    const raw = localStorage.getItem(KEYS.profile) || localStorage.getItem('ehr_profile_v1');
     if (!raw) return defaults;
     return { ...defaults, ...(JSON.parse(raw) as Partial<PlayerProfile>) };
   } catch {
@@ -266,7 +408,7 @@ export function saveProfile(profile: PlayerProfile): void {
   try {
     localStorage.setItem(KEYS.profile, JSON.stringify(profile));
   } catch {
-    // Ignore storage quota failures
+    // Ignore storage errors
   }
 }
 
@@ -288,7 +430,7 @@ export function saveRecords(records: RaceRecords): void {
   try {
     localStorage.setItem(KEYS.records, JSON.stringify(records));
   } catch {
-    // Ignore storage quota failures
+    // Ignore storage errors
   }
 }
 
