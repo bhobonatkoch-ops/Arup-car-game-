@@ -15,6 +15,7 @@ import {
   LocalMultiplayerClient,
   type LanConnectionStatus,
   type LanServerInfo,
+  type RoomEventNotice,
   type RoomSummary,
 } from './game/multiplayer';
 import { RacingEngine } from './game/RacingEngine';
@@ -102,7 +103,10 @@ export default function App() {
   } | null>(null);
   const [room, setRoom] = useState<MultiplayerRoomInfo | null>(null);
   const [mpStatus, setMpStatus] = useState<LanConnectionStatus>('disconnected');
+  const [mpPing, setMpPing] = useState<number | null>(null);
   const [mpError, setMpError] = useState<string | null>(null);
+  const [mpNotice, setMpNotice] = useState<RoomEventNotice | null>(null);
+  const [mpServerUrl, setMpServerUrl] = useState<string>('');
   const [lanInfo, setLanInfo] = useState<LanServerInfo | null>(null);
   const [availableRooms, setAvailableRooms] = useState<RoomSummary[]>([]);
 
@@ -146,6 +150,7 @@ export default function App() {
     (next: PlayerProfile) => {
       setProfile(next);
       saveProfile(next);
+      engineRef.current?.setPlayerName(next.name);
       mpRef.current?.updateMember(next.name, selectedCarId);
     },
     [selectedCarId]
@@ -229,14 +234,25 @@ export default function App() {
     const mp = new LocalMultiplayerClient({
       onRoomUpdate: (nextRoom) => setRoom(nextRoom),
       onRaceStart: (mapId) => startRaceRef.current(undefined, mapId),
-      onStatusChange: (st) => setMpStatus(st),
+      onStatusChange: (st) => {
+        setMpStatus(st);
+        if (st === 'connected') {
+          mp.fetchLanInfo().then((info) => {
+            if (info) setLanInfo(info);
+          });
+        }
+      },
       onError: (err) => setMpError(err),
+      onEvent: (notice) => setMpNotice(notice),
       onRoomList: (rooms) => setAvailableRooms(rooms),
+      onPingChange: (ping) => setMpPing(ping),
     });
+    setMpServerUrl(mp.getCustomServerUrl());
     mp.fetchLanInfo().then((info) => {
       if (info) setLanInfo(info);
     });
     mpRef.current = mp;
+    engine.setPlayerName(loadProfile().name);
     engine.setMultiplayerClient(mp);
 
     // Support ?autostart=1 for instant gameplay verification
@@ -412,7 +428,12 @@ export default function App() {
     engineRef.current?.audio.enterLobby();
     setShowFullMap(false);
     setFinishSummary(null);
-    setScreen('lobby');
+    if (mpRef.current?.getRoom()?.inRace) {
+      mpRef.current.returnToRoomLobby();
+      setScreen('multiplayer');
+    } else {
+      setScreen('lobby');
+    }
     engineRef.current?.enterShowroom(selectedCarId);
   };
 
@@ -500,12 +521,16 @@ export default function App() {
       {screen === 'multiplayer' && (
         <MultiplayerPanel
           profile={profile}
+          myPeerId={mpRef.current?.peerId || ''}
           selectedCarId={selectedCarId}
           selectedMapId={selectedMapId}
           room={room}
           status={mpStatus}
+          pingMs={mpPing}
           error={mpError}
+          notice={mpNotice}
           lanInfo={lanInfo}
+          serverUrl={mpServerUrl}
           availableRooms={availableRooms}
           onCreateRoom={() => {
             engineRef.current?.audio.playUiClick();
@@ -513,15 +538,36 @@ export default function App() {
           }}
           onJoinRoom={(code) => {
             engineRef.current?.audio.playUiClick();
-            mpRef.current?.joinRoom(code, profile.name, selectedCarId, selectedMapId);
+            mpRef.current?.joinRoom(code, profile.name, selectedCarId);
           }}
           onLeaveRoom={() => {
             engineRef.current?.audio.playUiClick();
             mpRef.current?.leaveRoom();
           }}
+          onToggleReady={() => {
+            engineRef.current?.audio.playUiClick();
+            mpRef.current?.toggleReady();
+          }}
+          onChangeMap={(mapId) => {
+            engineRef.current?.audio.playUiClick();
+            setSelectedMapId(mapId);
+            mpRef.current?.updateMap(mapId);
+          }}
           onStartRace={() => mpRef.current?.startRoomRace()}
           onRefreshRooms={() => mpRef.current?.refreshRooms()}
-          onReconnect={() => mpRef.current?.connectWebSocket()}
+          onReconnect={() => mpRef.current?.reconnectNow()}
+          onSaveServerUrl={(url) => {
+            const mp = mpRef.current;
+            if (!mp) return { ok: false, error: 'Multiplayer client unavailable.' };
+            const res = mp.setServerUrl(url);
+            if (res.ok) {
+              setMpServerUrl(mp.getCustomServerUrl());
+              mp.fetchLanInfo().then((info) => {
+                setLanInfo(info);
+              });
+            }
+            return res;
+          }}
           onBack={() => {
             engineRef.current?.audio.playUiClick();
             setScreen('lobby');

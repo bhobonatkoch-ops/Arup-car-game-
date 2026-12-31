@@ -369,21 +369,35 @@ export interface LocalPeerState {
   x: number;
   y: number;
   z: number;
+  vx?: number;
+  vz?: number;
   heading: number;
+  pitch?: number;
+  roll?: number;
+  steerAngle?: number;
   speedKmh: number;
+  brakeLights?: boolean;
+  nitroActive?: boolean;
   updatedAt: number;
+}
+
+export interface MultiplayerRoomPlayer {
+  id: string;
+  name: string;
+  carId: CarId;
+  isHost: boolean;
+  ready: boolean;
+  connected?: boolean;
+  gridSlot?: number;
 }
 
 export interface MultiplayerRoomInfo {
   code: string;
+  hostId?: string;
   hostName: string;
   mapId: MapId;
-  players: Array<{
-    id: string;
-    name: string;
-    carId: CarId;
-    isHost: boolean;
-    ready: boolean;
-  }>;
+  maxPlayers?: number;
+  players: MultiplayerRoomPlayer[];
   inRace: boolean;
+  raceSeq?: number;
 }

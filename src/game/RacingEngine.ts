@@ -6,6 +6,7 @@ import { CAR_MAP } from './cars';
 import { loadGlbCarModel } from './glbCarLoader';
 import { buildTrackData, queryTrackAt, sampleTerrainHeight, type TrackData } from './maps';
 import { LocalMultiplayerClient } from './multiplayer';
+import { interpolatePeerTransform } from './multiplayerProtocol';
 import { createInitialVehicleState, stepVehiclePhysics } from './physics';
 import { GRAPHICS_PRESET_MAP } from './settings';
 import { createShowroomFloorTexture, createSoftParticleTexture } from './textures';
@@ -91,7 +92,18 @@ export class RacingEngine {
   private carSwapToken = 0;
   private groundPitchSmoothed = 0;
   private groundRollSmoothed = 0;
-  private peerRigs = new Map<string, { carId: CarId; rig: BuiltCarRig }>();
+  private peerRigs = new Map<
+    string,
+    {
+      carId: CarId;
+      name: string;
+      rig: BuiltCarRig;
+      labelSprite: THREE.Sprite;
+      glbRequested: boolean;
+      current: { x: number; y: number; z: number; heading: number; pitch: number; roll: number };
+    }
+  >();
+  private playerName = 'Driver';
 
   private settings: GameSettings;
   private callbacks: RacingEngineCallbacks;
@@ -278,6 +290,10 @@ export class RacingEngine {
 
   public setMultiplayerClient(client: LocalMultiplayerClient | null): void {
     this.multiplayer = client;
+  }
+
+  public setPlayerName(name: string): void {
+    this.playerName = name.trim().slice(0, 24) || 'Driver';
   }
 
   public applySettings(settings: GameSettings): void {
@@ -529,9 +545,40 @@ export class RacingEngine {
     this.trackData = null;
   }
 
+  private createDriverLabelSprite(name: string): THREE.Sprite {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = 'rgba(11, 14, 20, 0.84)';
+      ctx.beginPath();
+      ctx.roundRect(12, 12, 232, 40, 10);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.8)';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 24px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(name.slice(0, 16), 128, 33);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(2.9, 0.72, 1);
+    sprite.position.set(0, 2.15, 0);
+    sprite.renderOrder = 20;
+    return sprite;
+  }
+
   private clearPeers(): void {
     for (const p of this.peerRigs.values()) {
       this.scene.remove(p.rig.root);
+      p.labelSprite.material.map?.dispose();
+      p.labelSprite.material.dispose();
       p.rig.dispose();
     }
     this.peerRigs.clear();
@@ -660,10 +707,29 @@ export class RacingEngine {
   }
 
   public resetRaceState(): void {
-    if (!this.trackData || !this.carRig) return;
+    if (!this.trackData) return;
     const car = CAR_MAP[this.carId];
     this.vehicle = createInitialVehicleState(this.trackData, car);
-    applyCarDamageVisuals(this.carRig, this.vehicle.damage);
+
+    // Apply clean staggered grid offset when racing inside a multiplayer room
+    const room = this.multiplayer?.getRoom();
+    if (room && room.players.length > 1) {
+      const { lateral, back } = this.multiplayer!.getMyGridOffset();
+      const s0 = this.trackData.samples[0];
+      const spawnX = s0.x + s0.nx * lateral - s0.tx * back;
+      const spawnZ = s0.z + s0.nz * lateral - s0.tz * back;
+      const q = queryTrackAt(this.trackData, spawnX, spawnZ, 0);
+      this.vehicle.x = spawnX;
+      this.vehicle.z = spawnZ;
+      this.vehicle.y = sampleTerrainHeight(this.trackData, q.sample.y, q.lateralOffset, spawnX, spawnZ) + 0.02;
+    }
+
+    if (this.carRig) {
+      applyCarDamageVisuals(this.carRig, this.vehicle.damage);
+      this.carRig.root.position.set(this.vehicle.x, this.vehicle.y, this.vehicle.z);
+      this.carRig.root.rotation.order = 'YXZ';
+      this.carRig.root.rotation.set(0, this.vehicle.heading, 0);
+    }
 
     this.countdownTimer = 3.2;
     this.lastCountdownInt = 4;
@@ -1173,20 +1239,34 @@ export class RacingEngine {
 
   private updateMultiplayerPeers(dt: number): void {
     if (!this.multiplayer || !this.vehicle) return;
+    const room = this.multiplayer.getRoom();
+    if (!room) {
+      if (this.peerRigs.size > 0) this.clearPeers();
+      return;
+    }
+
     this.netSyncTimer += dt;
-    if (this.netSyncTimer >= 0.08) {
+    if (this.netSyncTimer >= 0.066) {
       this.netSyncTimer = 0;
       this.multiplayer.broadcastState({
-        name: 'Player',
+        name: this.playerName,
         carId: this.carId,
         x: this.vehicle.x,
         y: this.vehicle.y,
         z: this.vehicle.z,
+        vx: this.vehicle.vx,
+        vz: this.vehicle.vz,
         heading: this.vehicle.heading,
+        pitch: this.groundPitchSmoothed,
+        roll: this.groundRollSmoothed,
+        steerAngle: this.vehicle.visualSteer,
         speedKmh: this.vehicle.speedKmh,
+        brakeLights: this.vehicle.isBrakingLights,
+        nitroActive: this.vehicle.nitroActive,
       });
     }
 
+    const nowMs = Date.now();
     const peers = this.multiplayer.getPeers();
     const aliveIds = new Set<string>();
     for (const p of peers) {
@@ -1195,20 +1275,100 @@ export class RacingEngine {
       if (!entry || entry.carId !== p.carId) {
         if (entry) {
           this.scene.remove(entry.rig.root);
+          entry.labelSprite.material.map?.dispose();
+          entry.labelSprite.material.dispose();
           entry.rig.dispose();
         }
         const rig = buildSupercarModel(CAR_MAP[p.carId], { isSoftwareGl });
+        const labelSprite = this.createDriverLabelSprite(p.name);
+        rig.root.add(labelSprite);
+        rig.root.position.set(p.x, p.y, p.z);
+        rig.root.rotation.order = 'YXZ';
+        rig.root.rotation.set(p.pitch ?? 0, p.heading, p.roll ?? 0);
         this.scene.add(rig.root);
-        entry = { carId: p.carId, rig };
+
+        entry = {
+          carId: p.carId,
+          name: p.name,
+          rig,
+          labelSprite,
+          glbRequested: false,
+          current: {
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            heading: p.heading,
+            pitch: p.pitch ?? 0,
+            roll: p.roll ?? 0,
+          },
+        };
         this.peerRigs.set(p.id, entry);
+      } else if (entry.name !== p.name) {
+        entry.name = p.name;
+        entry.rig.root.remove(entry.labelSprite);
+        entry.labelSprite.material.map?.dispose();
+        entry.labelSprite.material.dispose();
+        entry.labelSprite = this.createDriverLabelSprite(p.name);
+        entry.rig.root.add(entry.labelSprite);
       }
-      entry.rig.root.position.lerp(_vecA.set(p.x, p.y, p.z), 0.35);
-      entry.rig.root.rotation.y = p.heading;
+
+      // Upgrade rival car rig to the real uploaded GLB model if available
+      const peerSpec = CAR_MAP[p.carId];
+      if (peerSpec.glbUrl && !entry.glbRequested) {
+        entry.glbRequested = true;
+        const peerId = p.id;
+        const targetCarId = p.carId;
+        loadGlbCarModel(peerSpec, {
+          isSoftwareGl,
+          includeHeadlightSpot: false,
+          reflections: this.settings.hdrReflections,
+        })
+          .then((glbRig) => {
+            const cur = this.peerRigs.get(peerId);
+            if (!cur || cur.carId !== targetCarId || this.disposed) {
+              glbRig.dispose();
+              return;
+            }
+            this.scene.remove(cur.rig.root);
+            cur.rig.root.remove(cur.labelSprite);
+            cur.rig.dispose();
+            glbRig.root.add(cur.labelSprite);
+            glbRig.root.position.set(cur.current.x, cur.current.y, cur.current.z);
+            glbRig.root.rotation.order = 'YXZ';
+            glbRig.root.rotation.set(cur.current.pitch, cur.current.heading, cur.current.roll);
+            this.scene.add(glbRig.root);
+            cur.rig = glbRig;
+          })
+          .catch(() => {
+            // Keep procedural fallback if GLB fails to load
+          });
+      }
+
+      // Smooth exponential interpolation + velocity dead-reckoning + wrapped heading angle
+      entry.current = interpolatePeerTransform(entry.current, p, dt, nowMs);
+      entry.rig.root.position.set(entry.current.x, entry.current.y, entry.current.z);
+      entry.rig.root.rotation.order = 'YXZ';
+      entry.rig.root.rotation.set(entry.current.pitch, entry.current.heading, entry.current.roll);
+
+      // Animate rival wheels, steering, brake lights & nitro flames
+      const spinDelta = (p.speedKmh / 3.6) * dt * 2.2;
+      for (const w of entry.rig.wheelMeshes) {
+        w.rotation.x += spinDelta;
+      }
+      for (const fp of entry.rig.frontWheelPivots) {
+        fp.rotation.y = p.steerAngle ?? 0;
+      }
+      entry.rig.brakeLightMat.emissiveIntensity = p.brakeLights ? 3.2 : 0.75;
+      for (const flame of entry.rig.exhaustFlames) {
+        (flame.material as THREE.MeshBasicMaterial).opacity = p.nitroActive ? 0.85 : 0;
+      }
     }
 
     for (const [id, entry] of this.peerRigs.entries()) {
       if (!aliveIds.has(id)) {
         this.scene.remove(entry.rig.root);
+        entry.labelSprite.material.map?.dispose();
+        entry.labelSprite.material.dispose();
         entry.rig.dispose();
         this.peerRigs.delete(id);
       }
